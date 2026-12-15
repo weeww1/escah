@@ -77,7 +77,9 @@ def fetch_roster(proxy=''):
             records.update(decode_manifest(data))
     except Exception:
         raise RuntimeError('云端未取得完整官方资源目录，请检查运行地区或 DMM_HTTP_PROXY；旧资料未覆盖') from None
-    return {name: value for name, value in records.items() if re.fullmatch(r'(?:bundle_scenarioscript_char_|bundle_chara_c-panel_)\d+', name) or name.startswith('bundle_eventimage_')}
+    return {name: value for name, value in records.items() if re.fullmatch(
+        r'bundle_(?:scenarioscript_char|chara_c-panel|standimages_stand|miniicons_character_mini)_\d+', name)
+        or name.startswith('bundle_eventimage_')}
 
 
 def seed_public_cache(project, scratch):

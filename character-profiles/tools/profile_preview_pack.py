@@ -76,6 +76,43 @@ def pack(cid, chapters, pictures, width=None, quality=82):
         files[stored] = data
         metadata['previews'][str(chapter)] = {'source': source, 'ref': ref,
             'file': stored, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+    return _archive(metadata, files)
+
+
+def portrait_sources(cid):
+    return {
+        'portrait': (f'bundle_standimages_stand_{cid:05d}',
+                     f'assets/application/bundles/characterstandimages/stand_{cid:05d}.png'),
+        'mini': (f'bundle_miniicons_character_mini_{cid:05d}',
+                 f'assets/application/bundles/characterminiicons/character_mini_{cid:05d}.png'),
+    }
+
+
+def portrait_pack(cid, cached):
+    """Use the same complete transparent canvas as the installed detail page."""
+    import UnityPy
+    meta = {'schemaVersion': 1, 'kind': 'portrait', 'id': cid, 'previews': {}}
+    files = {}
+    for kind, (name, source) in portrait_sources(cid).items():
+        env = UnityPy.load(str(cached(name)))
+        pointer = next((ptr for path, ptr in env.container.items() if path == source), None)
+        if pointer is None or pointer.type.name != 'Texture2D':
+            raise ValueError('未找到对应角色的完整立绘或小头像')
+        image = pointer.read().image.convert('RGBA')
+        buf = io.BytesIO()
+        stored = source
+        if kind == 'portrait':
+            stored += '.webp'
+            image.save(buf, format='WEBP', quality=90, method=4)
+        else:
+            image.save(buf, format='PNG')
+        data = files[stored] = buf.getvalue()
+        meta['previews'][kind] = {'source': source, 'file': stored,
+            'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+    return _archive(meta, files)
+
+
+def _archive(metadata, files):
     memory = io.BytesIO()
     with zipfile.ZipFile(memory, 'w', compression=zipfile.ZIP_STORED) as archive:
         for name, data in [('preview.json', json.dumps(metadata, ensure_ascii=False, sort_keys=True,
@@ -100,12 +137,19 @@ def unpack(data):
         if meta.get('schemaVersion') != 1 or type(meta.get('id')) is not int or not 0 < meta['id'] < 1000000:
             raise ValueError('预览角色编号无效')
         count, previews = meta.get('chapters'), meta.get('previews')
-        if type(count) is not int or not 2 <= count <= 100 or not isinstance(previews, dict) or set(previews) != {str(count - 2), str(count - 1)}:
+        portrait = meta.get('kind') == 'portrait'
+        if portrait:
+            sources = portrait_sources(meta['id'])
+            if not isinstance(previews, dict) or set(previews) != set(sources):
+                raise ValueError('角色立绘预览不完整')
+        elif type(count) is not int or not 2 <= count <= 100 or not isinstance(previews, dict) or set(previews) != {str(count - 2), str(count - 1)}:
             raise ValueError('预览章节无效')
         files = {}
-        for row in previews.values():
+        for key, row in previews.items():
             source = official_path(row['source'])
             stored = row.get('file', source)
+            if portrait and (source != sources[key][1] or stored != source + ('.webp' if key == 'portrait' else '')):
+                raise ValueError('角色立绘预览路径与编号不匹配')
             if stored not in (source, source + '.webp'):
                 raise ValueError('预览图片存放路径无效')
             content = archive.read(stored)
@@ -114,7 +158,11 @@ def unpack(data):
             with Image.open(io.BytesIO(content)) as image:
                 if image.format not in ('PNG', 'WEBP') or image.width * image.height > 4096 * 4096:
                     raise ValueError('预览图片格式或尺寸无效')
-                image.verify()
+                if portrait:
+                    if image.format != ('WEBP' if key == 'portrait' else 'PNG') or image.mode != 'RGBA' or not image.getbbox():
+                        raise ValueError('角色立绘预览缺失透明通道或图像为空')
+                else:
+                    image.verify()
             files[stored] = content
         if set(archive.namelist()) != {'preview.json', *files}:
             raise ValueError('预览文件含有多余资源')

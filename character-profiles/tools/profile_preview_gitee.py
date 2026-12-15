@@ -85,7 +85,8 @@ def publish(directory, token, destination):
     release = client.release('profile-previews-v1')
     assets = {v.get('name'): v for v in client.assets(release['id'])}
     pending = []
-    for row in document['characters'].values():
+    rows = [*document['characters'].values(), *document.get('portraits', {}).values()]
+    for row in rows:
         if row.get('url'):
             public_url({'browser_download_url': row['url']}, row['asset'])
             continue
@@ -101,7 +102,7 @@ def publish(directory, token, destination):
         futures = {pool.submit(Releases(token).upload, release['id'], path): name for name, path in pending}
         for future in concurrent.futures.as_completed(futures):
             assets[futures[future]] = future.result()
-    for row in document['characters'].values():
+    for row in rows:
         if row.get('url'):
             continue
         name = row['asset']
@@ -119,7 +120,7 @@ def recover(directory, token, destination, records):
     from profile_preview_pack import encode, decode
     client = Releases(token); release = client.release('profile-previews-v1')
     document = json.loads(decode(destination.read_bytes())) if destination.is_file() else {'schemaVersion': 1, 'knownCharacters': [], 'characters': {}}
-    known = {row['asset'] for row in document['characters'].values()}
+    known = {row['asset'] for section in ('characters', 'portraits') for row in document.get(section, {}).values()}
     pending = [asset for asset in client.assets(release['id']) if asset.get('name') not in known]
     def read_asset(asset):
         name = asset.get('name', '')
@@ -133,6 +134,9 @@ def recover(directory, token, destination, records):
             raise ValueError('Published preview asset hash mismatch')
         metadata, files = unpack(data)
         cid = metadata['id']; script = 'bundle_scenarioscript_char_' + str(cid)
+        if metadata.get('kind') == 'portrait':
+            # Unindexed portraits may be obsolete. Rebuild from current hashes.
+            return None, None, None
         if metadata.get('rendering', {}).get('width') != 640 or script not in records:
             raise ValueError('Published preview asset is not the expected 640px character format')
         bundles = {script: records[script]['hash']}
@@ -147,6 +151,8 @@ def recover(directory, token, destination, records):
     directory.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         for cid, row, data in pool.map(read_asset, pending):
+            if row is None:
+                continue
             (directory / row['asset']).write_bytes(data)
             document['characters'][cid] = row
     destination.write_bytes(encode(json.dumps(document, sort_keys=True, separators=(',', ':')).encode()))

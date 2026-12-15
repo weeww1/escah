@@ -3,6 +3,10 @@ name: Prepare profile preview gallery
 on:
   workflow_dispatch:
     inputs:
+      portraits_only:
+        description: Only build missing or changed detail portraits and chapter icons
+        type: boolean
+        default: false
       limit:
         description: Maximum missing characters to process (0 means all)
         type: number
@@ -36,7 +40,7 @@ jobs:
         env:
           PREVIEW_GITEE_TOKEN: ${{ secrets.GITEE_GIT_TOKEN }}
           PREVIEW_BATCH_LIMIT: ${{ inputs.limit }}
-        run: python character-profiles/tools/shared_profile_previews.py --cloud-backfill --limit "$PREVIEW_BATCH_LIMIT"
+        run: python character-profiles/tools/shared_profile_previews.py --cloud-backfill --limit "$PREVIEW_BATCH_LIMIT" ${{ inputs.portraits_only && '--portraits-only' || '' }}
       - name: Commit validated preview index
         env:
           META_PROVIDER: github
